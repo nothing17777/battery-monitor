@@ -3,67 +3,68 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>battery-monitor: log replay</title>
+<title>battery-monitor log viewer</title>
+<meta name="description" content="Recorded fault scenarios from a simulated 12-cell battery pack.">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
-<main>
-  <h1>Battery monitor log replay</h1>
-  <p class="note">Simulated 12-cell pack with synthetic parameters. Never run on real cells or a
-  vehicle; not safety certified. The logs were exported by the C++ program in this repository.</p>
+<header>
+  <h1>battery-monitor</h1>
+  <p>Logs from a simulated 12-cell pack. Never run on real cells or a vehicle.
+  <a href="https://github.com/nothing17777/battery-monitor">Source and results</a></p>
+</header>
 
-  <div class="controls">
-    <label>Scenario <select id="scenario"></select></label>
-    <button id="play" type="button">Play</button>
-    <label>Speed
-      <select id="speed">
-        <option value="10">10×</option>
-        <option value="30" selected>30×</option>
-        <option value="120">120×</option>
-      </select>
-    </label>
-    <label class="scrub">Time <input id="scrub" type="range" min="0" value="0" step="1"></label>
-    <output id="clock"></output>
-  </div>
-  <p id="about"></p>
-  <p id="error" role="alert"></p>
+<div class="layout">
+  <nav aria-label="Recorded logs">
+    <h2>Logs</h2>
+    <ul id="scenarios"></ul>
+    <label class="pick">Log <select id="scenario"></select></label>
+  </nav>
 
-  <dl class="tiles">
-    <div><dt>State</dt><dd id="state">-</dd></div>
-    <div><dt>Latched faults</dt><dd id="faults">-</dd></div>
-    <div><dt>Pack current</dt><dd id="amps">-</dd></div>
-    <div><dt>Mean SoC, truth</dt><dd id="socTrue">-</dd></div>
-    <div><dt>Filter error</dt><dd id="errEkf">-</dd></div>
-    <div><dt>Coulomb count error</dt><dd id="errCc">-</dd></div>
-  </dl>
+  <main>
+    <p id="about"></p>
+    <p id="outcome"></p>
+    <p id="error" role="alert"></p>
 
-  <section>
-    <h2>Cell voltage, difference from the median cell</h2>
-    <p class="key"><span class="swatch below"></span>below <span class="swatch mid"></span>at median
-    <span class="swatch above"></span>above (full colour at 60 mV)</p>
-    <div id="voltGrid" class="grid"></div>
-    <h2>Cell temperature</h2>
-    <p class="key">Stronger orange is hotter, from 20 to 65 °C.</p>
-    <div id="tempGrid" class="grid"></div>
-  </section>
+    <div class="transport">
+      <button id="play" type="button">Play</button>
+      <input id="scrub" type="range" min="0" value="0" step="1" aria-label="Time">
+      <output id="clock"></output>
+    </div>
 
-  <section>
-    <h2>State of charge (%), pack mean</h2>
-    <p class="key"><span class="swatch s1"></span>simulator truth <span class="swatch s2"></span>Kalman filter
-    <span class="swatch s3"></span>coulomb counting (both start 20 points low)</p>
-    <canvas id="socChart" data-height="200"></canvas>
-    <h2>Pack current (A), positive is discharge</h2>
-    <canvas id="ampChart" data-height="140"></canvas>
-    <h2>Hottest cell (°C)</h2>
-    <canvas id="tempChart" data-height="140"></canvas>
-    <h2>State and fault timeline</h2>
-    <canvas id="timeline" data-height="56"></canvas>
-    <ul id="events"></ul>
-    <p class="key">Click or drag on any chart to move through time.</p>
-  </section>
-  <noscript>This page needs JavaScript.</noscript>
-</main>
+    <div id="traces">
+      <figure>
+        <figcaption>Cell voltage <span>V</span></figcaption>
+        <canvas id="volts" data-height="230"></canvas>
+        <div class="readout" id="voltsNow"></div>
+      </figure>
+      <figure>
+        <figcaption>Cell temperature <span>°C</span></figcaption>
+        <canvas id="temps" data-height="120"></canvas>
+        <div class="readout" id="tempsNow"></div>
+      </figure>
+      <figure>
+        <figcaption>Pack current <span>A, discharge up</span></figcaption>
+        <canvas id="amps" data-height="110"></canvas>
+        <div class="readout" id="ampsNow"></div>
+      </figure>
+      <figure>
+        <figcaption>State of charge <span>%, pack mean</span></figcaption>
+        <canvas id="soc" data-height="150"></canvas>
+        <div class="readout" id="socNow"></div>
+      </figure>
+      <figure>
+        <figcaption>Monitor state</figcaption>
+        <canvas id="states" data-height="44"></canvas>
+        <div class="readout" id="stateNow"></div>
+      </figure>
+    </div>
+    <p class="hint">Drag across any trace to move through the log. Both charge estimates start
+    20 points too low on purpose, to show which one recovers.</p>
+    <noscript>This page needs JavaScript.</noscript>
+  </main>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

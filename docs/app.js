@@ -17,49 +17,26 @@ const FAULTS = ['over voltage', 'under voltage', 'over temperature', 'stuck sens
 // Column numbers in one sample, as written by exportLog() in src/tools/main.cpp.
 const T = 0, AMPS = 1, TRUE = 2, EKF = 3, CC = 4, STATE = 5, MASK = 6, VOLTS = 7, TEMPS = 8;
 
+const REASONS = {
+  over_voltage: 'a cell went over its voltage limit',
+  under_voltage: 'a cell fell below its voltage limit',
+  over_temperature: 'a cell got too hot',
+  stuck_sensor: 'a voltage sensor stopped changing',
+  low_cell: 'one cell fell behind the others',
+  comm_timeout: 'cell data stopped arriving',
+};
+const PLAY_RATE = 30;  // simulated seconds per real second
+
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const label = (name) => name.replaceAll('_', ' ');
 
 let log = null;     // the loaded scenario
 let index = 0;      // current sample
 let playing = false;
 let lastFrame = 0;
 let playhead = 0;   // simulated seconds
-
-function makeGrid(id) {
-  for (let i = 0; i < 12; i++) {
-    const cell = document.createElement('div');
-    cell.className = 'cell';
-    cell.append(`cell ${i + 1}`, document.createElement('b'));
-    $(id).append(cell);
-  }
-}
-
-// Mix a colour into the neutral midpoint; amount runs from 0 to 1.
-function tint(element, colour, amount) {
-  const pct = Math.round(100 * Math.min(1, Math.max(0, amount)));
-  element.style.background = `color-mix(in oklab, var(${colour}) ${pct}%, var(--mid))`;
-  element.style.color = pct > 60 ? '#fff' : 'var(--text)';
-}
-
-function drawCells(sample) {
-  const sorted = [...sample[VOLTS]].sort((a, b) => a - b);
-  const median = (sorted[5] + sorted[6]) / 2;
-  [...$('voltGrid').children].forEach((el, i) => {
-    const volts = sample[VOLTS][i];
-    const gap = volts - median;
-    el.lastChild.textContent = `${volts.toFixed(3)} V`;
-    tint(el, gap < 0 ? '--below' : '--above', Math.abs(gap) / 0.06);
-    el.classList.toggle('faulted', i === log.faultCell);
-  });
-  [...$('tempGrid').children].forEach((el, i) => {
-    const temp = sample[TEMPS][i];
-    el.lastChild.textContent = `${temp.toFixed(1)} °C`;
-    tint(el, '--hot', (temp - 20) / 45);
-    el.classList.toggle('faulted', i === log.faultCell);
-  });
-}
 
 // Size a canvas for the screen's pixel density and return its drawing context.
 function prepare(canvas) {
@@ -71,107 +48,150 @@ function prepare(canvas) {
   canvas.style.height = `${height}px`;
   const g = canvas.getContext('2d');
   g.scale(ratio, ratio);
-  g.font = '12px system-ui, sans-serif';
+  g.font = '11px "Helvetica Neue", Helvetica, Arial, sans-serif';
   return { g, width, height };
 }
 
-const LEFT = 40;  // room for axis labels
-const xAt = (i, width) => LEFT + (width - LEFT - 4) * i / (log.samples.length - 1);
+const LEFT = 34;  // room for axis labels, the same on every trace so times line up
+const xAtTime = (t, width) => {
+  const first = log.samples[0][T];
+  return LEFT + (width - LEFT - 2) * (t - first) / (log.samples.at(-1)[T] - first);
+};
 
-function lineChart(id, series, digits) {
-  const { g, width, height } = prepare($(id));
-  const all = series.flatMap((s) => s.values);
-  let low = Math.min(...all), high = Math.max(...all);
-  if (high - low < 1) { high += 0.5; low -= 0.5; }
-  const yAt = (v) => 8 + (height - 26) * (high - v) / (high - low);
-
-  g.strokeStyle = css('--grid');
-  g.fillStyle = css('--muted');
-  g.lineWidth = 1;
-  for (const v of [low, (low + high) / 2, high]) {
-    g.beginPath(); g.moveTo(LEFT, yAt(v)); g.lineTo(width, yAt(v)); g.stroke();
-    g.fillText(v.toFixed(0), 2, yAt(v) + 4);
-  }
-  g.fillText('0:00', LEFT, height - 3);
-  const end = clockText(log.samples.at(-1)[T]);
-  g.fillText(end, width - g.measureText(end).width - 2, height - 3);
-
-  g.lineWidth = 2;
-  g.lineJoin = 'round';
-  for (const s of series) {
-    g.strokeStyle = css(s.colour);
-    g.beginPath();
-    s.values.forEach((v, i) => g[i ? 'lineTo' : 'moveTo'](xAt(i, width), yAt(v)));
-    g.stroke();
-  }
-  // Cursor, markers and the values under it.
-  const x = xAt(index, width);
-  g.strokeStyle = css('--muted');
-  g.lineWidth = 1;
-  g.beginPath(); g.moveTo(x, 8); g.lineTo(x, height - 18); g.stroke();
-  for (const s of series) {
-    g.fillStyle = css(s.colour);
-    g.beginPath(); g.arc(x, yAt(s.values[index]), 4, 0, 2 * Math.PI); g.fill();
-  }
-  const label = series.map((s) => s.values[index].toFixed(digits)).join('  /  ');
-  const labelWidth = g.measureText(label).width;
-  const labelX = x + 8 + labelWidth < width ? x + 8 : x - 8 - labelWidth;
-  g.fillStyle = css('--surface');
-  g.fillRect(labelX - 3, 8, labelWidth + 6, 16);
-  g.fillStyle = css('--text');
-  g.fillText(label, labelX, 20);
+// A round step that gives about `count` grid lines.
+function gridStep(span, count) {
+  const raw = span / count;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map((m) => m * power).find((step) => step >= raw);
 }
 
-function drawTimeline() {
-  const { g, width } = prepare($('timeline'));
-  const fills = ['--grid', '--mid', '--s1', '--s3', '--below'];
+function vertical(g, x, height, colour, dash = []) {
+  g.save();
+  g.strokeStyle = colour;
+  g.setLineDash(dash);
+  g.beginPath(); g.moveTo(x, 0); g.lineTo(x, height); g.stroke();
+  g.restore();
+}
+
+// Lines for when the fault began, when the monitor opened the contactors, and the playhead.
+function markers(g, width, height) {
+  if (log.onset >= 0) vertical(g, xAtTime(log.onset, width), height, css('--fault'), [3, 3]);
+  if (log.events.length) vertical(g, xAtTime(log.events[0].t, width), height, css('--fault'));
+  vertical(g, xAtTime(log.samples[index][T], width), height, css('--ink'));
+}
+
+function trace(id, series, lines) {
+  const { g, width, height } = prepare($(id));
+  let low = Infinity, high = -Infinity;
+  for (const s of series) for (const v of s.values) { low = Math.min(low, v); high = Math.max(high, v); }
+  const pad = Math.max((high - low) * 0.06, 1e-3);
+  low -= pad; high += pad;
+  const yAt = (v) => 4 + (height - 8) * (high - v) / (high - low);
+
+  const step = gridStep(high - low, lines);
+  const digits = Math.max(0, -Math.floor(Math.log10(step)));
+  g.lineWidth = 1;
+  g.strokeStyle = css('--rule');
+  g.fillStyle = css('--soft');
+  for (let v = Math.ceil(low / step) * step; v <= high; v += step) {
+    const y = Math.round(yAt(v)) + 0.5;
+    g.beginPath(); g.moveTo(LEFT, y); g.lineTo(width, y); g.stroke();
+    if (y > 8 && y < height - 3) g.fillText((v + 0).toFixed(digits).replace(/^-(0\.?0*)$/, '$1'), 0, y + 4);
+  }
+  for (const s of series) {
+    g.strokeStyle = css(s.colour);
+    g.lineWidth = s.width ?? 1;
+    g.setLineDash(s.dash ?? []);
+    g.beginPath();
+    s.values.forEach((v, i) => g[i ? 'lineTo' : 'moveTo'](xAtTime(log.samples[i][T], width), yAt(v)));
+    g.stroke();
+  }
+  g.setLineDash([]);
+  g.lineWidth = 1;
+  markers(g, width, height);
+}
+
+// All twelve cells in grey, with the faulty one on top in red.
+function cellTrace(id, column, lines) {
+  const series = [];
+  for (let cell = 0; cell < 12; cell++) {
+    if (cell !== log.faultCell) series.push({ colour: '--cell', values: log.samples.map((r) => r[column][cell]) });
+  }
+  if (log.faultCell >= 0) {
+    series.push({ colour: '--fault', width: 2, values: log.samples.map((r) => r[column][log.faultCell]) });
+  }
+  trace(id, series, lines);
+}
+
+function drawStates() {
+  const { g, width, height } = prepare($('states'));
   const samples = log.samples;
   let start = 0;
   for (let i = 1; i <= samples.length; i++) {
     if (i < samples.length && samples[i][STATE] === samples[start][STATE]) continue;
-    const from = xAt(start, width), to = xAt(Math.min(i, samples.length - 1), width);
-    g.fillStyle = css(fills[samples[start][STATE]]);
-    g.fillRect(from, 4, to - from, 22);
+    const from = xAtTime(samples[start][T], width);
+    const to = xAtTime(samples[Math.min(i, samples.length - 1)][T], width);
     const name = STATES[samples[start][STATE]];
-    if (g.measureText(name).width < to - from - 8) {
-      g.fillStyle = css('--text');
-      g.fillText(name, from + 4, 19);
+    g.fillStyle = css(name === 'fault' ? '--fault' : '--rule');
+    g.fillRect(from, 2, to - from, 18);
+    if (g.measureText(name).width < to - from - 10) {
+      g.fillStyle = name === 'fault' ? '#fff' : css('--ink');
+      g.fillText(name === 'fault' ? 'fault, contactors open' : name, from + 5, 15, to - from - 8);
     }
     start = i;
   }
-  // Triangles mark when each fault latched.
-  const duration = samples.at(-1)[T] - samples[0][T];
-  g.fillStyle = css('--text');
-  for (const event of log.events) {
-    const x = LEFT + (width - LEFT - 4) * (event.t - samples[0][T]) / duration;
-    g.beginPath(); g.moveTo(x, 30); g.lineTo(x - 5, 39); g.lineTo(x + 5, 39); g.fill();
+  g.fillStyle = css('--soft');
+  const first = samples[0][T], last = samples.at(-1)[T];
+  const step = [30, 60, 120, 300, 600].find((s) => (last - first) / s <= width / 60) ?? 1200;
+  for (let t = Math.ceil(first / step) * step; t <= last; t += step) {
+    const x = xAtTime(t, width), text = clockText(t);
+    g.fillRect(x, 22, 1, 5);
+    g.fillText(text, Math.min(x, width - g.measureText(text).width), height - 4);
   }
-  g.fillRect(xAt(index, width), 2, 1.5, 28);
-  g.fillText('state', 2, 19);
-  g.fillText('faults', 2, 40);
+  vertical(g, xAtTime(samples[index][T], width), 24, css('--ink'));
+}
+
+function readout(id, rows) {
+  $(id).replaceChildren(...rows.map(([name, value, kind = '']) => {
+    const row = document.createElement('div');
+    row.className = kind;
+    const text = document.createElement('span');
+    text.textContent = name;
+    row.append(text, value);
+    return row;
+  }));
+}
+
+function cellReadout(id, values, digits) {
+  const rows = [['highest', Math.max(...values).toFixed(digits)], ['lowest', Math.min(...values).toFixed(digits)]];
+  if (log.faultCell >= 0) rows.unshift([`cell ${log.faultCell + 1}`, values[log.faultCell].toFixed(digits), 'fault']);
+  readout(id, rows);
 }
 
 function render() {
   const s = log.samples[index];
   $('scrub').value = index;
+  $('scrub').setAttribute('aria-valuetext', clockText(s[T]));
   $('clock').textContent = `${clockText(s[T])} / ${clockText(log.samples.at(-1)[T])}`;
-  $('state').textContent = STATES[s[STATE]];
+  cellTrace('volts', VOLTS, 5);
+  cellTrace('temps', TEMPS, 3);
+  trace('amps', [{ colour: '--ink', values: log.samples.map((r) => r[AMPS]) }], 3);
+  trace('soc', [
+    { colour: '--cell', width: 5, values: log.samples.map((r) => 100 * r[TRUE]) },
+    { colour: '--estimate', width: 1.5, values: log.samples.map((r) => 100 * r[EKF]) },
+    { colour: '--estimate', width: 1.5, dash: [5, 4], values: log.samples.map((r) => 100 * r[CC]) },
+  ], 4);
+  drawStates();
+  cellReadout('voltsNow', s[VOLTS], 3);
+  cellReadout('tempsNow', s[TEMPS], 1);
+  readout('ampsNow', [['now', s[AMPS].toFixed(1)]]);
+  readout('socNow', [
+    ['true (grey)', (100 * s[TRUE]).toFixed(1)],
+    ['Kalman filter', (100 * s[EKF]).toFixed(1), 'estimate'],
+    ['counting (dashed)', (100 * s[CC]).toFixed(1), 'estimate'],
+  ]);
   const faults = FAULTS.filter((_, bit) => s[MASK] & (1 << bit));
-  $('faults').textContent = faults.length ? `⚠ ${faults.join(', ')}` : 'none';
-  $('amps').textContent = `${s[AMPS].toFixed(1)} A`;
-  $('socTrue').textContent = `${(100 * s[TRUE]).toFixed(1)} %`;
-  $('errEkf').textContent = `${(100 * (s[EKF] - s[TRUE])).toFixed(1)} points`;
-  $('errCc').textContent = `${(100 * (s[CC] - s[TRUE])).toFixed(1)} points`;
-  drawCells(s);
-  const column = (f) => log.samples.map(f);
-  lineChart('socChart', [
-    { colour: '--s1', values: column((r) => 100 * r[TRUE]) },
-    { colour: '--s2', values: column((r) => 100 * r[EKF]) },
-    { colour: '--s3', values: column((r) => 100 * r[CC]) },
-  ], 1);
-  lineChart('ampChart', [{ colour: '--s1', values: column((r) => r[AMPS]) }], 1);
-  lineChart('tempChart', [{ colour: '--s2', values: column((r) => Math.max(...r[TEMPS])) }], 1);
-  drawTimeline();
+  readout('stateNow', faults.length ? faults.map((f) => [f, '', 'fault']) : [[STATES[s[STATE]], '']]);
 }
 
 function setPlaying(on) {
@@ -186,7 +206,7 @@ function setPlaying(on) {
 
 function tick(now) {
   if (!playing) return;
-  playhead += (now - lastFrame) / 1000 * Number($('speed').value);
+  playhead += (now - lastFrame) / 1000 * PLAY_RATE;
   lastFrame = now;
   let next = index;
   while (next < log.samples.length - 1 && log.samples[next + 1][T] <= playhead) next++;
@@ -201,9 +221,20 @@ function seek(i) {
   render();
 }
 
+function outcome() {
+  if (!log.events.length) return 'No fault reported.';
+  const [first, second] = log.events;
+  const wait = first.t - log.onset;
+  const took = log.onset < 0 ? '' : `, ${wait < 10 ? wait.toFixed(1) : Math.round(wait)} s after the fault began`;
+  const then = second ? ` At ${clockText(second.t)}, ${REASONS[second.fault]}.` : '';
+  return `Pack disconnected at ${clockText(first.t)}: ${REASONS[first.fault]}${took}.${then}`;
+}
+
 async function load(name) {
   setPlaying(false);
   $('error').textContent = '';
+  $('scenario').value = name;
+  for (const b of $('scenarios').querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === name);
   try {
     const response = await fetch(`data/${name}.json`);  // relative, so subpaths work
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -215,33 +246,38 @@ async function load(name) {
       'directly, serve the folder instead: python3 -m http.server -d docs';
     return;
   }
+  log.events.sort((a, b) => a.t - b.t);
   $('about').textContent = SCENARIOS[name];
+  $('outcome').textContent = outcome();
   $('scrub').max = log.samples.length - 1;
-  $('events').replaceChildren(...log.events.sort((a, b) => a.t - b.t).map((event) => {
-    const item = document.createElement('li');
-    const after = log.onset >= 0 ? `, ${(event.t - log.onset).toFixed(1)} s after onset` : '';
-    item.textContent = `${clockText(event.t)} ${event.fault.replaceAll('_', ' ')}${after}`;
-    return item;
-  }));
-  seek(0);
+  // Start where something happens.
+  const at = log.events.length ? log.samples.findIndex((s) => s[T] >= log.events[0].t) : 0;
+  seek(at);
 }
 
-makeGrid('voltGrid');
-makeGrid('tempGrid');
-for (const name of Object.keys(SCENARIOS)) $('scenario').add(new Option(name.replaceAll('_', ' '), name));
-$('scenario').value = 'internal_short';
+for (const name of Object.keys(SCENARIOS)) {
+  $('scenario').add(new Option(label(name), name));
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.value = name;
+  button.textContent = label(name);
+  button.onclick = () => load(name);
+  item.append(button);
+  $('scenarios').append(item);
+}
 $('scenario').onchange = () => load($('scenario').value);
 $('play').onclick = () => log && setPlaying(!playing);
 $('scrub').oninput = () => log && seek(Number($('scrub').value));
-for (const id of ['socChart', 'ampChart', 'tempChart', 'timeline']) {
+for (const canvas of document.querySelectorAll('canvas')) {
   const move = (e) => {
     if (!log || (e.type === 'pointermove' && !e.buttons)) return;
-    const box = $(id).getBoundingClientRect();
-    const fraction = (e.clientX - box.left - LEFT) / (box.width - LEFT - 4);
+    const box = canvas.getBoundingClientRect();
+    const fraction = (e.clientX - box.left - LEFT) / (box.width - LEFT - 2);
     seek(Math.round(fraction * (log.samples.length - 1)));
   };
-  $(id).onpointerdown = move;
-  $(id).onpointermove = move;
+  canvas.onpointerdown = move;
+  canvas.onpointermove = move;
 }
 window.addEventListener('resize', () => log && render());
-load($('scenario').value);
+load('internal_short');
