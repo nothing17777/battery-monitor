@@ -1,0 +1,44 @@
+VERSION "1.0"
+
+CM_ "12-cell series module. Synthetic message set for a simulation.";
+CM_ "Byte 0 of every frame is a CRC-8, the low nibble of byte 1 is a rolling counter.";
+
+BO_ 256 PackStatus: 8 SENSOR
+ SG_ Current : 23|16@0- (0.01,0) [-327|327] "A" BMS
+ SG_ ModeRequest : 32|2@1+ (1,0) [0|2] "" BMS
+
+BO_ 272 CellVolt1: 8 SENSOR
+ SG_ V01 : 16|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V02 : 32|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V03 : 48|16@1+ (0.0001,0) [0|6.5] "V" BMS
+
+BO_ 273 CellVolt2: 8 SENSOR
+ SG_ V04 : 16|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V05 : 32|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V06 : 48|16@1+ (0.0001,0) [0|6.5] "V" BMS
+
+BO_ 274 CellVolt3: 8 SENSOR
+ SG_ V07 : 16|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V08 : 32|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V09 : 48|16@1+ (0.0001,0) [0|6.5] "V" BMS
+
+BO_ 275 CellVolt4: 8 SENSOR
+ SG_ V10 : 16|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V11 : 32|16@1+ (0.0001,0) [0|6.5] "V" BMS
+ SG_ V12 : 48|16@1+ (0.0001,0) [0|6.5] "V" BMS
+
+BO_ 288 CellTemp1: 8 SENSOR
+ SG_ T01 : 16|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T02 : 24|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T03 : 32|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T04 : 40|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T05 : 48|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T06 : 56|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+
+BO_ 289 CellTemp2: 8 SENSOR
+ SG_ T07 : 16|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T08 : 24|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T09 : 32|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T10 : 40|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T11 : 48|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
+ SG_ T12 : 56|8@1+ (0.5,-40) [-40|87.5] "degC" BMS
